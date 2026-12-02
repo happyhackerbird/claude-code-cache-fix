@@ -142,6 +142,7 @@ import { statePath } from "../xdg-dirs.mjs";
 import { resolveSessionId } from "./cache-telemetry.mjs";
 import { hashMessageContent, conversationSubKey, PRE_PIPELINE_CONV, OLD_KEY_HIT } from "./message-hash.mjs";
 import { appendFileOwnerOnly, writeFileOwnerOnly } from "./write-owner-only.mjs";
+import { EVENTS_MAX_AGE_MS, startRetentionSweep, sweepOwnFiles } from "../snapshot-retention.mjs";
 
 const DEFAULT_FS = { readFile, writeFile, rename, appendFile, mkdir };
 
@@ -266,6 +267,13 @@ function canonPath(dir, sessionKey) {
 function eventsPath(dir, sessionKey) {
   return join(dir, `${sessionKey}-insertion-events.jsonl`);
 }
+
+// Retention scope: this module's own event log, with the key anchored to what
+// resolveInsertionSessionKey produces — `s-<sid>-<sys8|nosys>-<conv16|empty>`
+// or `c-<conv16|empty>` — so the pattern cannot reach a co-tenant's file
+// (snapshot-retention.mjs; BACKLOG-DONE.md, the 2026-08-16 scope defect).
+const EVENTS_FILE_RE =
+  /^(?:s-[A-Za-z0-9_-]+-(?:[0-9a-f]{8}|nosys)|c)-(?:[0-9a-f]{16}|empty)-insertion-events\.jsonl$/;
 
 // `mode` discriminates phase-2 ("plain") from phase-3 ("pin") canon
 // files: their identity hashes are incompatible ("v:"-prefixed user
@@ -1937,6 +1945,10 @@ export default {
   async onRequest(ctx) {
     if (!isEnabled()) return;
     if (!ctx || !ctx.body) return;
+
+    // Once per process and detached — this request does not wait for it.
+    startRetentionSweep("insertion-normalization", () =>
+      sweepOwnFiles(getSnapshotDir(), EVENTS_FILE_RE, { maxAgeMs: EVENTS_MAX_AGE_MS }));
 
     const body = ctx.body;
     const messages = body.messages;

@@ -267,6 +267,7 @@ import { resolveSessionId } from "./cache-telemetry.mjs";
 import { hashMessageContent, conversationSubKey, PRE_PIPELINE_CONV, OLD_KEY_HIT } from "./message-hash.mjs";
 import { systemPromptSubKey } from "./insertion-normalization.mjs";
 import { appendFileOwnerOnly, writeFileOwnerOnly } from "./write-owner-only.mjs";
+import { EVENTS_MAX_AGE_MS, startRetentionSweep, sweepOwnFiles } from "../snapshot-retention.mjs";
 import { createHash } from "node:crypto";
 
 // Models known to ACCEPT the mid-conversation-tool-changes contract.
@@ -371,6 +372,13 @@ function statePath(dir, sessionKey) {
 function eventsPath(dir, sessionKey) {
   return join(dir, `${sessionKey}-deferred-tool-events.jsonl`);
 }
+
+// Retention scope: this module's own event log, with the key anchored to what
+// resolveToolRewriteSessionKey produces — `s-<sid>-<sys8|nosys>-<conv16|empty>`
+// or `c-<model>-<conv16|empty>` — so the pattern cannot reach a co-tenant's
+// file (snapshot-retention.mjs; BACKLOG-DONE.md, the 2026-08-16 scope defect).
+const EVENTS_FILE_RE =
+  /^(?:s-[A-Za-z0-9_-]+-(?:[0-9a-f]{8}|nosys)|c-.+)-(?:[0-9a-f]{16}|empty)-deferred-tool-events\.jsonl$/;
 
 // --- Preload store (row 6 step (b); see the PRELOAD section in the header) ---
 
@@ -1090,6 +1098,10 @@ export default {
   async onRequest(ctx) {
     if (!isEnabled()) return;
     if (!ctx || !ctx.body) return;
+
+    // Once per process and detached — this request does not wait for it.
+    startRetentionSweep("deferred-tool-rewrite", () =>
+      sweepOwnFiles(getSnapshotDir(), EVENTS_FILE_RE, { maxAgeMs: EVENTS_MAX_AGE_MS }));
 
     const body = ctx.body;
     if (!Array.isArray(body.tools) || body.tools.length === 0) return;

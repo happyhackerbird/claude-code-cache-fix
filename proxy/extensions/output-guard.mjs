@@ -25,6 +25,7 @@ import { resolveSessionId } from "./cache-telemetry.mjs";
 import { validateToolAdjacency } from "./insertion-normalization.mjs";
 import { isGuardEnabled } from "./output-guard-stash.mjs";
 import { appendFileOwnerOnly } from "./write-owner-only.mjs";
+import { EVENTS_MAX_AGE_MS, startRetentionSweep, sweepOwnFiles } from "../snapshot-retention.mjs";
 
 const MAX_MARKERS = 4;
 
@@ -129,6 +130,10 @@ export function findViolation(body, incomingBody) {
   return null;
 }
 
+// Retention scope: this module's own event log, with the key anchored to what
+// onRequest below builds — `s-<sid>` or `nokey` (snapshot-retention.mjs).
+const GUARD_EVENTS_FILE_RE = /^(?:s-[A-Za-z0-9_-]+|nokey)-guard-events\.jsonl$/;
+
 async function appendGuardEvent(dir, key, record) {
   try {
     await mkdir(dir, { recursive: true });
@@ -149,6 +154,13 @@ export default {
 
   async onRequest(ctx) {
     if (!isGuardEnabled()) return;
+
+    // Once per process and detached — this request does not wait for it. On
+    // every enabled request, not only a firing one: the logs this bounds are
+    // written by firings, but they age out on the next process that runs.
+    startRetentionSweep("output-guard", () =>
+      sweepOwnFiles(getSnapshotDir(), GUARD_EVENTS_FILE_RE, { maxAgeMs: EVENTS_MAX_AGE_MS }));
+
     if (!ctx || !ctx.body || !Array.isArray(ctx.body.messages)) return;
 
     ctx.meta = ctx.meta || {};
