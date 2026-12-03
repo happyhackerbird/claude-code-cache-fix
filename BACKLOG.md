@@ -7596,6 +7596,45 @@ work already dispatched is not a scheduling candidate. They close to
   question from age. Nearest cheap approximation to evaluate first: evict on
   `mtime` older than the capture-retention window AND no matching live session
   in `restart-exposure`'s own listing.
+  **BUILT 2026-12-03 on `fix/snapshot-retention`, unpushed and NOT deployed —
+  0374ca9 (event logs) and 517e7fd (live state). The entry stays open until a
+  restarted proxy has run it.** The liveness question above was decided with the
+  operator that day, on measurements of the legacy directory (346,998 files).
+  D1 liveness: a session is live while any file named `s-<sid>-…`, of ANY
+  writer's family, was modified within the window. `restart-exposure`'s listing
+  was not usable: it reads only `-requests.jsonl` captures, which are off unless
+  `CACHE_FIX_REQUEST_CAPTURE=1` (request-capture.mjs:66-68), and it is a tools/
+  script. Both canonical writers rewrite their canonical and append their event
+  log on every request, so a session's newest file is its last request, and
+  that record survives a restart.
+  D2 window: 14 days of session silence — it keeps 23,382 canonicals / 1.45 GB
+  of 173,467 / 9.4 GB. The 1 h cache TTL was refused: a lost deferred-tool
+  baseline also drops the persisted tool_addition announcements, so a short
+  window rewrites every conversation resumed after a break.
+  D3: headerless keys (`c-…`, `nokey`) have no session to join on, and go on
+  their own mtime at 14 days.
+  D4: one helper, proxy/snapshot-retention.mjs; each writer passes its own
+  key-anchored patterns. prefix-diff and its SNAPSHOT_FILE_RE are untouched.
+  E1: fresh-session-sort keeps its newest-256 rule.
+  E2: `-rungs.json` is dropped; its writer left the tree in 2781b3b (0 hits
+  under proxy/).
+  Event logs go on age alone at 14 days. Each writer sweeps once per process,
+  detached from the request.
+  Proof: red first on the base tree for both halves. The LIVE bite (a stale
+  canonical of a live session is kept) is proven by mutation: with the liveness
+  clause removed, both writers go red; restored, green. Suite 3796 tests / 3729
+  pass / 51 fail / 16 skip; the failing and skipped sets are identical to the
+  05f95cf baseline (run with CLAUDE_CONFIG_DIR unset).
+  Projected over the legacy directory through a recording fs, nothing deleted:
+  300,248 files / 7,996 MB removed (insertion 161,010 / 2,943 MB, deferred-tool
+  139,178 / 5,051 MB, output-guard 60 / 1.7 MB); 18 stale canonicals kept for
+  live sessions; 46,750 files remain. Synthetic 350k files, one writer:
+  37.6-42.6 s in the background, worst event-loop delay 77-84 ms.
+  That directory has had no write since 2026-12-02T23:01Z. Inferred, not
+  verified here: the proxy now writes its XDG location, so nothing will sweep
+  the legacy directory. Disposing of it is the operator's act, as are the push,
+  the PR and the restart. The live XDG directory was not measured; its path is
+  under a guarded tree.
   Done-criterion: fork-owned snapshot artifacts are bounded by a stated rule,
   with a bite that goes red when a LIVE canonical would be evicted.
   Consumer: the session that next works snapshot retention.

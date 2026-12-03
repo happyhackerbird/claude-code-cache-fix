@@ -1049,6 +1049,11 @@ write-set: UNKNOWN
 done-criterion: UNKNOWN
 evidence: BACKLOG.md:5475-5486
 blocked-by: evidence false  # the named missing evidence in the source body
+amend-reason: 2026-12-03 the named missing evidence is answered, and the work is built under cf-147. Read after its session ends, and the window each class now has: prefix-diff's own artifacts keep the upstream sweep (prefix-diff.mjs:194, :228); the per-session event logs are append-only and never read back (BACKLOG-DONE.md:1073-1074), so 14 days on age; the insertion and deferred-tool canonicals are read on every request, so 14 days AND no live session (no `s-<sid>-` file younger than 14 days); fresh-session-sort keeps its newest 256; the ladder-rungs writer left the tree in 2781b3b. The record pointer had drifted: the entry now opens at BACKLOG.md:5829 ("PARKED — `~/.claude/cache-fix-snapshots` grows without bound"). That directory itself has had no write since 2026-12-02T23:01Z
+amended-goal: 2026-12-03 mitigate
+amended-done-criterion: 2026-12-03 closes with cf-147: the same store under the same bound
+amended-evidence: 2026-12-03 BACKLOG.md:7599-7637 (cf-147's entry, the BUILT 2026-12-03 paragraph); commits 0374ca9, 517e7fd
+amended-blocked-by: 2026-12-03 decision whether to push, review and deploy fix/snapshot-retention — the operator's acts, shared with cf-147 (item cf-109)
 
 ## cf-110
 grade: NEW
@@ -1424,6 +1429,12 @@ write-set: UNKNOWN
 done-criterion: UNKNOWN
 evidence: BACKLOG.md:7026-7061
 blocked-by: decision regrade: was READY under the old carrier — READY is judged, never inherited
+amend-reason: 2026-12-03 regraded by the build: the operator answered D1-D4 and E1-E3 on 2026-12-03, and both halves are built on fix/snapshot-retention, unpushed and not deployed. The record pointer had drifted: the entry now spans BACKLOG.md:7553-7645 (marker `entry: "fork-owned snapshot artifacts unbounded; upstream sweep cannot reach them"`). Closing is the operator's move to ITEMS-DONE.md, once a restarted proxy has run the sweep
+amended-goal: 2026-12-03 mitigate
+amended-write-set: 2026-12-03 proxy/snapshot-retention.mjs,proxy/extensions/insertion-normalization.mjs,proxy/extensions/deferred-tool-rewrite.mjs,proxy/extensions/output-guard.mjs,test/snapshot-retention.test.mjs,test/snapshot-retention-wiring.test.mjs,test/snapshot-retention-live-state.test.mjs
+amended-done-criterion: 2026-12-03 the source entry's own, verbatim: fork-owned snapshot artifacts are bounded by a stated rule, with a bite that goes red when a LIVE canonical would be evicted; its verifier: node -e over the real snapshots dir — fork-owned file count bounded
+amended-evidence: 2026-12-03 BACKLOG.md:7599-7637, the BUILT 2026-12-03 paragraph: the rule (D1-D4, E1-E2), red-first for both halves, the LIVE bite proven by mutation, suite parity with 05f95cf, and the projection over the legacy directory (300,248 files / 7,996 MB removed, 18 kept for live sessions); commits 0374ca9, 517e7fd. Not yet evidenced: the verifier over the LIVE snapshots directory, which needs the deploy
+amended-blocked-by: 2026-12-03 decision whether to push fix/snapshot-retention for review and restart the proxy onto it — both the operator's acts; it deletes from a shared directory through a new shared helper, so it reads as load-bearing under CLAUDE.md's Non-Functional Requirements (item cf-147)
 
 ## cf-148
 grade: NEW
