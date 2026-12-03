@@ -59,33 +59,55 @@ test("a symlink is never followed and never removed, whatever its target's age",
   await rm(outside, { recursive: true, force: true });
 });
 
-test("a directory carrying an in-scope name is not a file and stays", async () => {
+// Records every unlink the sweep ATTEMPTS. A survivor alone proves little: the
+// kernel refuses to unlink a directory, and the sweep swallows that error, so
+// "it is still there" passes even when the sweep never checked what it was.
+function recordingFs(overrides = {}) {
+  const unlinked = [];
+  return {
+    unlinked,
+    fs: {
+      readdir,
+      lstat,
+      unlink: async (p) => {
+        unlinked.push(p);
+        return unlink(p);
+      },
+      ...overrides,
+    },
+  };
+}
+
+test("a directory carrying an in-scope name is not a file: never even attempted", async () => {
   const dir = await tmpDir("retention-unit-dir-");
   const now = Date.now();
   await mkdir(join(dir, "s-sub-own.jsonl"));
   const t = new Date(now - 30 * DAY);
   await utimes(join(dir, "s-sub-own.jsonl"), t, t);
-  const res = await sweepOwnFiles(dir, [AGE], { now });
+  const { fs, unlinked } = recordingFs();
+  const res = await sweepOwnFiles(dir, [AGE], { now, fs });
   assert.equal(res.deleted, 0);
+  assert.deepEqual(unlinked, [], "the sweep must decide by lstat, not by the kernel's refusal");
   assert.deepEqual(await readdir(dir), ["s-sub-own.jsonl"]);
   await rm(dir, { recursive: true, force: true });
 });
 
-test("a file that cannot be lstat'ed is KEPT, and the sweep does not throw", async () => {
+test("a file whose first lstat fails is KEPT, even when a second would succeed", async () => {
   const dir = await tmpDir("retention-unit-unstat-");
   const now = Date.now();
   await plant(dir, "s-old-own.jsonl", 30 * DAY, now);
-  const unlinked = [];
-  const fs = {
-    readdir,
-    lstat: async () => {
-      throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+  // Only the FIRST lstat of each path fails, so the pre-unlink re-check would
+  // succeed: what keeps the file must be the first failure, not the second.
+  const seen = new Set();
+  const { fs, unlinked } = recordingFs({
+    lstat: async (p) => {
+      if (!seen.has(p)) {
+        seen.add(p);
+        throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      }
+      return lstat(p);
     },
-    unlink: async (p) => {
-      unlinked.push(p);
-      return unlink(p);
-    },
-  };
+  });
   const res = await sweepOwnFiles(dir, [AGE], { now, fs });
   assert.deepEqual(res, { matched: 1, deleted: 0, keptLive: 0 });
   assert.deepEqual(unlinked, [], "could-not-verify never maps to delete");
@@ -147,7 +169,20 @@ test("liveness errs toward keeping: an unstattable sibling, or a session id that
   await rm(dir, { recursive: true, force: true });
 });
 
-test("a file rewritten between the sweep's lstat and its unlink is kept", async () => {
+test("liveness: the window's edge — a sibling exactly 14 days old is live, one a second older is not", async () => {
+  const dir = await tmpDir("retention-unit-live-edge-");
+  const now = Date.now();
+  await plant(dir, "s-edge-1-state.json", 30 * DAY, now);
+  await plant(dir, "s-edge-sibling.log", 14 * DAY, now);
+  await plant(dir, "s-over-1-state.json", 30 * DAY, now);
+  await plant(dir, "s-over-sibling.log", 14 * DAY + 1000, now);
+  const res = await sweepOwnFiles(dir, [LIVE], { now });
+  assert.deepEqual(res, { matched: 2, deleted: 1, keptLive: 1 });
+  assert.deepEqual((await readdir(dir)).sort(), ["s-edge-1-state.json", "s-edge-sibling.log", "s-over-sibling.log"]);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("a file rewritten between the sweep's first and second lstat is kept", async () => {
   const dir = await tmpDir("retention-unit-race-");
   const now = Date.now();
   await plant(dir, "s-dead-1-state.json", 30 * DAY, now);
@@ -187,6 +222,30 @@ test("the first matching rule decides, and one pass serves both families", async
   assert.deepEqual(res, { matched: 2, deleted: 2, keptLive: 0 });
   assert.equal(readdirs, 1);
   await rm(dir, { recursive: true, force: true });
+});
+
+test("when two rules match one name, the FIRST decides", async () => {
+  const dir = await tmpDir("retention-unit-overlap-");
+  const now = Date.now();
+  await plant(dir, "s-live-1-state.json", 30 * DAY, now);
+  await plant(dir, "s-live-recent.log", 1 * DAY, now);
+  // Both rules match the stale state file; only the liveness rule keeps it.
+  const AGE_ANY_STATE = { re: /-state\.json$/, maxAgeMs: 14 * DAY };
+  const keptFirst = await sweepOwnFiles(dir, [LIVE, AGE_ANY_STATE], { now });
+  assert.deepEqual(keptFirst, { matched: 1, deleted: 0, keptLive: 1 });
+  const goneFirst = await sweepOwnFiles(dir, [AGE_ANY_STATE, LIVE], { now });
+  assert.deepEqual(goneFirst, { matched: 1, deleted: 1, keptLive: 0 });
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("startRetentionSweep: a run that throws SYNCHRONOUSLY never reaches the caller", async () => {
+  let returned;
+  assert.doesNotThrow(() => {
+    returned = startRetentionSweep("unit-owner-sync", () => {
+      throw new Error("getSnapshotDir blew up");
+    });
+  });
+  assert.deepEqual(await returned, { matched: 0, deleted: 0, keptLive: 0 });
 });
 
 test("startRetentionSweep runs once per owner per process, and a failing run resolves", async () => {

@@ -30,6 +30,15 @@
 //    ancient and deletes it; for families that include live state the safe
 //    answer to "could not verify" is to leave the file alone.
 //
+// Two windows stay open, both accepted (fresh-context review, 2026-12-03):
+//  - a session's liveness is decided once per sweep, at its first stale file.
+//    A session that resumes while a long sweep is still walking can lose a
+//    stale canonical of ANOTHER of its conversations; the second lstat guards
+//    only the file being deleted. The window is the sweep's own length.
+//  - an atomic rename landing between the second lstat and the unlink is
+//    lost. There is no compare-and-unlink to close it with; the window is the
+//    gap between two syscalls, on a file that was stale and dead just before.
+//
 // Fail-open throughout: every error is logged under CACHE_FIX_DEBUG and
 // skipped, and the sweep runs detached from the request that starts it (see
 // startRetentionSweep), so neither its cost nor its failure reaches a request.
@@ -177,20 +186,28 @@ export async function sweepOwnFiles(dir, rules, { now = Date.now(), fs = DEFAULT
 // Once per process per owner, like prefix-diff's ensureBootSweep — but
 // DETACHED: the request that triggers it does not wait. prefix-diff awaits its
 // sweep, which is affordable over its own few hundred files; these families
-// ran to 173k files apiece in the legacy directory. Measured 2026-12-03 on a
-// synthetic 350,000-file directory (darwin/APFS, all of it in one writer's
-// two families, half aged): the sweep took 37.6-42.6 s — every lstat is
-// sequential, deliberately, so it holds one libuv thread rather than the pool —
-// which an awaited sweep would add to the first request. Detached, the worst
-// event-loop delay was 77-84 ms (the readdir result landing), p99 11 ms. At the
-// 14-day steady state the legacy directory's traffic leaves ~47k files. The
+// ran to 173k files apiece in the legacy directory. Every lstat is sequential,
+// deliberately, so a sweep holds one libuv thread rather than the pool.
+// Measured 2026-12-03 (darwin/APFS, synthetic directories, all three writers'
+// sweeps started together as a restarted proxy's first requests start them):
+//  - ~47k files, the 14-day steady state the legacy directory's traffic leaves:
+//    1.0-1.2 s, worst event-loop stall 14 ms, heap +76-84 MB while it runs.
+//  - ~350k files: 19.7-26.4 s, worst stall 136-144 ms, heap +360 MB. Each
+//    writer holds its own listing and stat map. The stall is synchronous work
+//    between awaits: names no rule matches cost no await, and the first
+//    liveness check sorts the whole listing once.
+// Awaited, the sweep's wall time would land on the first request. The
 // promise carries its own catch, so detaching cannot leak an unhandled
 // rejection.
 const started = new Map();
 
 export function startRetentionSweep(owner, run) {
   if (!started.has(owner)) {
-    started.set(owner, run().then(
+    // `run` is called INSIDE the chain, never before it: the callers build its
+    // arguments in their closure (getSnapshotDir() resolves the XDG root and
+    // can throw), and a synchronous throw here would leave this function, and
+    // the request that called it, before any catch existed.
+    started.set(owner, Promise.resolve().then(run).then(
       (res) => {
         debug(`${owner} sweep: ${res.deleted} removed, ${res.keptLive} stale kept for a live session, ${res.matched} in scope`);
         return res;

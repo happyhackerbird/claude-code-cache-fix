@@ -54,6 +54,11 @@ const plantedBody = {
 // generators themselves where they are exported. output-guard builds its key
 // inline (output-guard.mjs, `s-<sid>` or `nokey`); prefix-diff's is
 // `s-` + sha256(sid).slice(0,12) or the bare 12-hex fallback.
+const HDR2 = { "x-claude-code-session-id": "sess-retention-second" };
+// A headerless deferred-tool key carries the raw request `model`, which may be
+// empty or hold a line break (deferred-tool-rewrite.mjs, resolveToolRewriteSessionKey).
+const oddModelKeys = ["", "claude\nodd"].map((model) => resolveToolRewriteSessionKey(null, { ...plantedBody, model }));
+
 const KEY_SHAPES = [
   resolveInsertionSessionKey(HDR, plantedBody.messages, plantedBody.system),
   resolveInsertionSessionKey(null, plantedBody.messages, plantedBody.system),
@@ -111,11 +116,18 @@ async function waitUntilGone(paths, ms = 3000) {
   }
 }
 
+// The writers' atomic saves write `<final>.<pid>.<ms>.<rand>.tmp` and rename it
+// (insertion-normalization.mjs and deferred-tool-rewrite.mjs, saveCanonical /
+// saveState). An in-flight tmp is no pattern's to take, even under its own
+// writer's name; only the `$` anchor keeps it out.
+const tmpOf = (name) => `${name}.4242.1700000000000.abc123.tmp`;
+
 // Plants: the writer's own aged event logs (must go), one own fresh event log
 // (must stay — age is the trigger, not membership), and every OTHER writer's
-// family under every key shape, aged (must all stay). Then drives one real
-// request and checks all three.
-async function runHalfA({ owner, ownFile, ownTail, ownKeys, drive }) {
+// family under every key shape, plus this writer's own tmp names, aged (must
+// all stay). Then drives one real request and checks all three; then a second
+// request, which must not sweep again (once per process).
+async function runHalfA({ owner, ownFile, ownTail, ownKeys, secondKey, drive }) {
   const dir = await tmpDir(`retention-${owner}-`);
   const saved = process.env.CACHE_FIX_SNAPSHOT_DIR;
   process.env.CACHE_FIX_SNAPSHOT_DIR = dir;
@@ -146,8 +158,9 @@ async function runHalfA({ owner, ownFile, ownTail, ownKeys, drive }) {
 
     const foreign = new Set(["deferred-tool-preload.json", "README", "s-3ce1c5cda120-ladder-rungs.json"]);
     for (const [f, tails] of byOwner) {
-      if (f === ownFile) continue;
-      for (const tail of tails) for (const k of KEY_SHAPES) foreign.add(`${k}${tail}`);
+      for (const tail of tails) {
+        for (const k of KEY_SHAPES) foreign.add(f === ownFile ? tmpOf(`${k}${tail}`) : `${k}${tail}`);
+      }
     }
     for (const n of foreign) await plant(dir, n, AGED);
 
@@ -164,7 +177,15 @@ async function runHalfA({ owner, ownFile, ownTail, ownKeys, drive }) {
     const names = new Set(await readdir(dir));
     assert.ok(names.has(freshName), `a ${owner} event log younger than 14 days must stay`);
     const trespass = [...foreign].filter((n) => !names.has(n));
-    assert.deepEqual(trespass, [], `${owner}'s sweep removed files other writers own`);
+    assert.deepEqual(trespass, [], `${owner}'s sweep removed files other writers own, or its own in-flight tmp`);
+
+    // Once per process: a second request does not sweep. A sweep it did start,
+    // awaited or detached, would take this file within the wait.
+    const second = `${secondKey}${ownTail}`;
+    await plant(dir, second, AGED);
+    await drive();
+    const gone = await waitUntilGone([join(dir, second)], 300);
+    assert.deepEqual(gone, [join(dir, second)], `${owner} swept again on a second request in the same process`);
   } finally {
     if (saved === undefined) delete process.env.CACHE_FIX_SNAPSHOT_DIR;
     else process.env.CACHE_FIX_SNAPSHOT_DIR = saved;
@@ -194,6 +215,7 @@ test("half A: insertion-normalization removes its own event logs past 14 days, a
     ownFile: "insertion-normalization.mjs",
     ownTail: "-insertion-events.jsonl",
     ownKeys: [KEY_SHAPES[0], KEY_SHAPES[1]],
+    secondKey: resolveInsertionSessionKey(HDR2, plantedBody.messages, plantedBody.system),
     drive: () => withEnv({ CACHE_FIX_INSERTION_NORMALIZE: "1" }, () =>
       insertion.onRequest({ body: drivenBody(), headers: { ...HDR }, meta: {} })),
   });
@@ -204,7 +226,8 @@ test("half A: deferred-tool-rewrite removes its own event logs past 14 days, and
     owner: "deferred-tool-rewrite",
     ownFile: "deferred-tool-rewrite.mjs",
     ownTail: "-deferred-tool-events.jsonl",
-    ownKeys: [KEY_SHAPES[2], KEY_SHAPES[3]],
+    ownKeys: [KEY_SHAPES[2], KEY_SHAPES[3], ...oddModelKeys],
+    secondKey: resolveToolRewriteSessionKey(HDR2, plantedBody),
     drive: () => withEnv({ CACHE_FIX_TOOL_REWRITE: "1" }, () =>
       toolRewrite.onRequest({ body: drivenBody(), headers: { ...HDR }, meta: {} })),
   });
@@ -216,6 +239,7 @@ test("half A: output-guard removes its own event logs past 14 days, and nothing 
     ownFile: "output-guard.mjs",
     ownTail: "-guard-events.jsonl",
     ownKeys: [`s-${SID}`, "nokey"],
+    secondKey: "s-sess-retention-second",
     // A valid body: the guard does not fire, so the sweep is the only thing
     // that can touch the directory on this request.
     drive: () => withEnv({ CACHE_FIX_OUTPUT_GUARD: "1" }, () =>

@@ -100,7 +100,7 @@ async function withEnv(vars, fn) {
   }
 }
 
-async function runHalfB({ owner, ownFile, keyOf, canonTail, eventsTail, crossEvidence, drive }) {
+async function runHalfB({ owner, ownFile, keyOf, canonTail, eventsTail, crossEvidence, extraGone = [], drive }) {
   const dir = await tmpDir(`retention-live-${owner}-`);
   const saved = process.env.CACHE_FIX_SNAPSHOT_DIR;
   process.env.CACHE_FIX_SNAPSHOT_DIR = dir;
@@ -117,6 +117,15 @@ async function runHalfB({ owner, ownFile, keyOf, canonTail, eventsTail, crossEvi
     // A headerless canonical past the age: nothing to join on, so it goes.
     const agedHeaderless = `${keyOf(null, "conv-c")}${canonTail}`;
     await plant(dir, agedHeaderless, AGED);
+    for (const n of extraGone) await plant(dir, n, AGED);
+    // The window's edges, one day inside each side: a session whose newest
+    // file is 13 days old is live, one whose newest is 15 days old is dead.
+    const edgeLive = `${keyOf("sess-edge-live", "conv-a")}${canonTail}`;
+    await plant(dir, edgeLive, AGED);
+    await plant(dir, `${keyOf("sess-edge-live", "conv-b")}${eventsTail}`, Date.now() - 13 * DAY);
+    const edgeDead = `${keyOf("sess-edge-dead", "conv-a")}${canonTail}`;
+    await plant(dir, edgeDead, AGED);
+    await plant(dir, `${keyOf("sess-edge-dead", "conv-b")}${eventsTail}`, Date.now() - 15 * DAY);
 
     // LIVE sessions with a STALE canonical — the done-criterion's bite. One is
     // evidenced by this writer's own family (another conversation's event
@@ -130,6 +139,12 @@ async function runHalfB({ owner, ownFile, keyOf, canonTail, eventsTail, crossEvi
     await plant(dir, liveCross, AGED);
     const crossName = crossEvidence("sess-live-cross");
     await plant(dir, crossName, RECENT);
+    // Evidence under a third key SHAPE: output-guard keys on the bare session
+    // id (`s-<sid>`), with no system or conversation segment after it.
+    const liveGuard = `${keyOf("sess-live-guard", "conv-a")}${canonTail}`;
+    await plant(dir, liveGuard, AGED);
+    const guardName = "s-sess-live-guard-guard-events.jsonl";
+    await plant(dir, guardName, RECENT);
 
     // Young canonicals stay on age alone, with or without a session.
     const fresh = `${keyOf("sess-fresh", "conv-a")}${canonTail}`;
@@ -146,16 +161,19 @@ async function runHalfB({ owner, ownFile, keyOf, canonTail, eventsTail, crossEvi
       "s-sess-dead", "nokey", "s-3ce1c5cda120", "3ce1c5cda120",
       resolveCaptureKey(hdr("sess-dead"), body("conv-e")), resolveCaptureKey(null, body("conv-e")),
     ];
+    // This writer's own in-flight tmp names (`<final>.<pid>.<ms>.<rand>.tmp`,
+    // its atomic save) are no pattern's either, however old.
     const foreign = new Set(["deferred-tool-preload.json", "README", "s-3ce1c5cda120-ladder-rungs.json"]);
     for (const [f, tails] of byOwner) {
-      if (f === ownFile) continue;
-      for (const tail of tails) for (const k of shapes) foreign.add(`${k}${tail}`);
+      for (const tail of tails) {
+        for (const k of shapes) foreign.add(f === ownFile ? `${k}${tail}.4242.1700000000000.abc123.tmp` : `${k}${tail}`);
+      }
     }
     for (const n of foreign) await plant(dir, n, AGED);
 
     await drive();
 
-    const left = await waitUntilGone(dir, [deadCanon, agedHeaderless]);
+    const left = await waitUntilGone(dir, [deadCanon, agedHeaderless, edgeDead, ...extraGone]);
     assert.deepEqual(left, [],
       `${owner}: a canonical past 14 days whose session is dead (or headerless) must be removed`);
 
@@ -165,7 +183,9 @@ async function runHalfB({ owner, ownFile, keyOf, canonTail, eventsTail, crossEvi
     const names = new Set(await readdir(dir));
     assert.ok(names.has(liveOwn), `${owner}: a stale canonical of a LIVE session must be kept (own-family evidence)`);
     assert.ok(names.has(liveCross), `${owner}: a stale canonical of a LIVE session must be kept (another writer's evidence)`);
-    assert.ok(names.has(crossName), `${owner}: the other writer's evidence file itself is not ${owner}'s`);
+    assert.ok(names.has(liveGuard), `${owner}: a stale canonical of a LIVE session must be kept (output-guard's bare-sid evidence)`);
+    assert.ok(names.has(edgeLive), `${owner}: a session whose newest file is 13 days old is live`);
+    assert.ok(names.has(crossName) && names.has(guardName), `${owner}: the other writers' evidence files are not ${owner}'s`);
     assert.ok(names.has(fresh) && names.has(freshHeaderless), `${owner}: canonicals younger than 14 days stay`);
     const trespass = [...foreign].filter((n) => !names.has(n));
     assert.deepEqual(trespass, [], `${owner}'s sweep removed files other writers own`);
@@ -197,6 +217,10 @@ test("half B: deferred-tool-rewrite removes a dead session's stale baseline and 
     canonTail: "-deferred-tool-canon.json",
     eventsTail: "-deferred-tool-events.jsonl",
     crossEvidence: (sid) => `${insertionKey(sid, "conv-b")}-insertion-events.jsonl`,
+    // Headerless keys carry the raw request `model`, which may be empty or
+    // hold a line break.
+    extraGone: ["", "claude\nodd"].map((model) =>
+      `${resolveToolRewriteSessionKey(null, { ...body("conv-f"), model })}-deferred-tool-canon.json`),
     drive: () => withEnv({ CACHE_FIX_TOOL_REWRITE: "1" }, () =>
       toolRewrite.onRequest({ body: body("driven"), headers: hdr("sess-driver"), meta: {} })),
   });

@@ -381,15 +381,17 @@ function eventsPath(dir, sessionKey) {
 // `no-baseline` that forwards CC's raw tools[] and drops the persisted
 // announcements — so it also waits for its session to die, and its pattern
 // captures the session id for that check. The shared `deferred-tool-preload.json`
-// carries no key and matches neither. Exported for the projection over a real
-// directory (BACKLOG entry, verifier step 6).
+// carries no key and matches neither. The headerless `<model>` is the request's
+// raw `model` string, so it may be empty or hold a line break: `[\s\S]*`, not
+// `.+`, or such a key's files would never be swept. Exported for the
+// projection over a real directory (BACKLOG entry, verifier step 6).
 export const RETENTION_RULES = [
   {
-    re: /^(?:s-[A-Za-z0-9_-]+-(?:[0-9a-f]{8}|nosys)|c-.+)-(?:[0-9a-f]{16}|empty)-deferred-tool-events\.jsonl$/,
+    re: /^(?:s-[A-Za-z0-9_-]+-(?:[0-9a-f]{8}|nosys)|c-[\s\S]*)-(?:[0-9a-f]{16}|empty)-deferred-tool-events\.jsonl$/,
     maxAgeMs: EVENTS_MAX_AGE_MS,
   },
   {
-    re: /^(?:s-([A-Za-z0-9_-]+)-(?:[0-9a-f]{8}|nosys)|c-.+)-(?:[0-9a-f]{16}|empty)-deferred-tool-canon\.json$/,
+    re: /^(?:s-([A-Za-z0-9_-]+)-(?:[0-9a-f]{8}|nosys)|c-[\s\S]*)-(?:[0-9a-f]{16}|empty)-deferred-tool-canon\.json$/,
     maxAgeMs: STATE_MAX_AGE_MS,
     liveness: true,
   },
