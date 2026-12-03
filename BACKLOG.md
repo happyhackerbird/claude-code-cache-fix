@@ -7635,6 +7635,16 @@ work already dispatched is not a scheduling candidate. They close to
   the legacy directory. Disposing of it is the operator's act, as are the push,
   the PR and the restart. The live XDG directory was not measured; its path is
   under a guarded tree.
+  **REVIEWED 2026-12-03 by a fresh-context opus agent, on 0374ca9 and 517e7fd:
+  no blocker.** It found one should-fix: a synchronous throw while building the
+  sweep's arguments escaped into output-guard's request, ahead of its
+  validation. It also found that `c-.+` missed empty-model headerless keys, and
+  that four rules had no test that bit them. All are fixed in 96c0e25, each
+  proven red-first or by mutation. Two windows are accepted and documented in
+  proxy/snapshot-retention.mjs: liveness is decided once per sweep, and a
+  rename landing between the second lstat and the unlink is lost. With all
+  three sweeps started together: ~47k files 1.0-1.2 s, worst stall 14 ms;
+  ~350k files 19.7-26.4 s, worst stall 136-144 ms, heap +360 MB.
   Done-criterion: fork-owned snapshot artifacts are bounded by a stated rule,
   with a bite that goes red when a LIVE canonical would be evicted.
   Consumer: the session that next works snapshot retention.

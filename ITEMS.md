@@ -1054,6 +1054,8 @@ amended-goal: 2026-12-03 mitigate
 amended-done-criterion: 2026-12-03 closes with cf-147: the same store under the same bound
 amended-evidence: 2026-12-03 BACKLOG.md:7599-7637 (cf-147's entry, the BUILT 2026-12-03 paragraph); commits 0374ca9, 517e7fd
 amended-blocked-by: 2026-12-03 decision whether to push, review and deploy fix/snapshot-retention — the operator's acts, shared with cf-147 (item cf-109)
+amend-reason: 2026-12-03 the review follow-up landed under cf-147
+amended-evidence: 2026-12-03 BACKLOG.md:7599-7647 (cf-147's entry, the BUILT and REVIEWED paragraphs); commits 0374ca9, 517e7fd, 96c0e25
 
 ## cf-110
 grade: NEW
@@ -1435,6 +1437,9 @@ amended-write-set: 2026-12-03 proxy/snapshot-retention.mjs,proxy/extensions/inse
 amended-done-criterion: 2026-12-03 the source entry's own, verbatim: fork-owned snapshot artifacts are bounded by a stated rule, with a bite that goes red when a LIVE canonical would be evicted; its verifier: node -e over the real snapshots dir — fork-owned file count bounded
 amended-evidence: 2026-12-03 BACKLOG.md:7599-7637, the BUILT 2026-12-03 paragraph: the rule (D1-D4, E1-E2), red-first for both halves, the LIVE bite proven by mutation, suite parity with 05f95cf, and the projection over the legacy directory (300,248 files / 7,996 MB removed, 18 kept for live sessions); commits 0374ca9, 517e7fd. Not yet evidenced: the verifier over the LIVE snapshots directory, which needs the deploy
 amended-blocked-by: 2026-12-03 decision whether to push fix/snapshot-retention for review and restart the proxy onto it — both the operator's acts; it deletes from a shared directory through a new shared helper, so it reads as load-bearing under CLAUDE.md's Non-Functional Requirements (item cf-147)
+amend-reason: 2026-12-03 a fresh-context opus review of 0374ca9 and 517e7fd found no blocker; its should-fix items landed in 96c0e25, which adds a test file. The entry now spans BACKLOG.md:7553-7655
+amended-write-set: 2026-12-03 proxy/snapshot-retention.mjs,proxy/extensions/insertion-normalization.mjs,proxy/extensions/deferred-tool-rewrite.mjs,proxy/extensions/output-guard.mjs,test/snapshot-retention.test.mjs,test/snapshot-retention-wiring.test.mjs,test/snapshot-retention-live-state.test.mjs,test/snapshot-retention-failure.test.mjs
+amended-evidence: 2026-12-03 BACKLOG.md:7599-7637 (BUILT) and :7638-7647 (REVIEWED); commits 0374ca9, 517e7fd, 96c0e25. Not yet evidenced: the verifier over the LIVE snapshots directory, which needs the deploy
 
 ## cf-148
 grade: NEW
