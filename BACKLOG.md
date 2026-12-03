@@ -7645,6 +7645,18 @@ work already dispatched is not a scheduling candidate. They close to
   rename landing between the second lstat and the unlink is lost. With all
   three sweeps started together: ~47k files 1.0-1.2 s, worst stall 14 ms;
   ~350k files 19.7-26.4 s, worst stall 136-144 ms, heap +360 MB.
+  **DEPLOYED 2026-12-03 at 02:23Z on the operator's machine, after the merge
+  to the operator's fork at ca67e39.** The live proxy runs from a local,
+  unpushed branch: the fork's main merged with the branch of the open
+  tunnel-cleanup PR, which the proxy was already running. The two share no
+  files. Pre-flight on that tree: 24/24 retention and tunnel tests green, and
+  every extension module loads. After the restart, a request tunnelled through
+  the proxy answered HTTP 401, as expected without a key.
+  The operator deleted the legacy directory `~/.claude/cache-fix-snapshots`
+  (346,998 files, 9.8 GB) the same night. Checked first: no proxy code builds
+  its path, and the live proxy held nothing open there.
+  Still open: the verifier over the LIVE snapshots directory. Its path is under
+  a guarded tree, so the operator reads it, and the entry closes on that.
   Done-criterion: fork-owned snapshot artifacts are bounded by a stated rule,
   with a bite that goes red when a LIVE canonical would be evicted.
   Consumer: the session that next works snapshot retention.

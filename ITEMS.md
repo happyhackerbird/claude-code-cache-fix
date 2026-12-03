@@ -1056,6 +1056,9 @@ amended-evidence: 2026-12-03 BACKLOG.md:7599-7637 (cf-147's entry, the BUILT 202
 amended-blocked-by: 2026-12-03 decision whether to push, review and deploy fix/snapshot-retention — the operator's acts, shared with cf-147 (item cf-109)
 amend-reason: 2026-12-03 the review follow-up landed under cf-147
 amended-evidence: 2026-12-03 BACKLOG.md:7599-7647 (cf-147's entry, the BUILT and REVIEWED paragraphs); commits 0374ca9, 517e7fd, 96c0e25
+amend-reason: 2026-12-03 the directory this item names no longer exists: the operator deleted `~/.claude/cache-fix-snapshots` (346,998 files, 9.8 GB) after the deploy, and the store it grew into is bounded under cf-147
+amended-evidence: 2026-12-03 BACKLOG.md:7648-7659 (cf-147's entry, the DEPLOYED paragraph)
+amended-blocked-by: 2026-12-03 decision whether to close this item together with cf-147, once cf-147's live verifier is read (item cf-109)
 
 ## cf-110
 grade: NEW
@@ -1440,6 +1443,9 @@ amended-blocked-by: 2026-12-03 decision whether to push fix/snapshot-retention f
 amend-reason: 2026-12-03 a fresh-context opus review of 0374ca9 and 517e7fd found no blocker; its should-fix items landed in 96c0e25, which adds a test file. The entry now spans BACKLOG.md:7553-7655
 amended-write-set: 2026-12-03 proxy/snapshot-retention.mjs,proxy/extensions/insertion-normalization.mjs,proxy/extensions/deferred-tool-rewrite.mjs,proxy/extensions/output-guard.mjs,test/snapshot-retention.test.mjs,test/snapshot-retention-wiring.test.mjs,test/snapshot-retention-live-state.test.mjs,test/snapshot-retention-failure.test.mjs
 amended-evidence: 2026-12-03 BACKLOG.md:7599-7637 (BUILT) and :7638-7647 (REVIEWED); commits 0374ca9, 517e7fd, 96c0e25. Not yet evidenced: the verifier over the LIVE snapshots directory, which needs the deploy
+amend-reason: 2026-12-03 merged to the operator's fork at ca67e39 and deployed: the live proxy restarted onto it at 02:23Z. What remains is the verifier, which only the operator can read
+amended-evidence: 2026-12-03 BACKLOG.md:7599-7659 (BUILT, REVIEWED, DEPLOYED); commits 0374ca9, 517e7fd, 96c0e25, merged at ca67e39
+amended-blocked-by: 2026-12-03 evidence the verifier over the LIVE snapshots directory — its fork-owned file count stays bounded once the sweeps have run — read by the operator, since its path is under a guarded tree (item cf-147)
 
 ## cf-148
 grade: NEW
