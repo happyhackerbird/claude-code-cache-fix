@@ -17,11 +17,15 @@
 // "the prefix-diff boot sweep's scope regex was unanchored").
 //
 // WHAT THE SWEEP MAY DELETE, and why each limit exists:
-//  - only a name the caller's pattern matches, read from readdir — so nothing
-//    from a request body ever reaches a path here;
-//  - only a regular file: lstat, never stat, so a symlink is never followed
-//    and never counted;
-//  - only past the caller's age, measured on that same lstat;
+//  - only a name one of the caller's rules matches, read from readdir — so
+//    nothing from a request body ever reaches a path here;
+//  - only a regular file: lstat, never stat, so a symlink is never followed;
+//  - only past the rule's age, measured on that same lstat;
+//  - for a LIVE-STATE rule, only when no live session can still address it
+//    (sessionLive below) — the done-criterion of the BACKLOG entry;
+//  - only if its mtime is unchanged on a second lstat taken immediately before
+//    the unlink: the sweep runs detached, so a resumed session may rewrite its
+//    canonical while the sweep is between the two;
 //  - a file it cannot lstat is KEPT. prefix-diff treats an unstattable file as
 //    ancient and deletes it; for families that include live state the safe
 //    answer to "could not verify" is to leave the file alone.
@@ -34,73 +38,168 @@ import { lstat, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 const DEFAULT_FS = { readdir, lstat, unlink };
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Half A's age, for the per-session event logs: prefix-diff's
 // SNAPSHOT_MAX_AGE_MS, so every diagnostic log in the directory ages out on
 // one clock. Event logs are append-only diagnostics that no request ever reads
 // back (BACKLOG-DONE.md, 2026-08-16: "both foreign writers only ever APPEND to
 // their event log"), so age alone decides them.
-export const EVENTS_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+export const EVENTS_MAX_AGE_MS = 14 * DAY_MS;
+
+// Half B's age, for live state (canonicals), decided 2026-12-03 (BACKLOG
+// entry, D2). Measured on the legacy directory that day: a 14-day session
+// window keeps 23,382 canonicals / 1.45 GB of 173,467 / 9.4 GB. The cache-TTL
+// argument for 1 h (ttl-management caps the TTL at 1 h, and a missing canonical
+// is a reset on a request that is a cache write anyway) holds for tokens but
+// not for content: a missing deferred-tool baseline also drops the persisted
+// tool_addition announcements from the forwarded history
+// (deferred-tool-rewrite.mjs, `additions = result.action === "reset" ? [] ...`),
+// so a short window would rewrite every conversation resumed after a break.
+// Canonicals are also what a restart-transparent replay seeds from.
+export const STATE_MAX_AGE_MS = 14 * DAY_MS;
 
 function debug(msg) {
   if (process.env.CACHE_FIX_DEBUG === "1") process.stderr.write(`[snapshot-retention] ${msg}\n`);
 }
 
+function lowerBound(sorted, key) {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] < key) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /**
- * Delete every file in `dir` whose name matches `nameRe` and whose lstat
- * mtime is older than `maxAgeMs`.
+ * One pass over `dir`: for each name, the first matching rule decides it.
+ *
+ * A rule is `{ re, maxAgeMs, liveness }`. Without `liveness` a matching file
+ * goes once its mtime is older than `maxAgeMs`. With it, a stale file ALSO
+ * needs its session to be dead: `re` captures the session id in group 1, and
+ * the session is live while any entry in the directory whose name starts
+ * `s-<sid>-` — every writer's family, not only the caller's — has an mtime
+ * within `maxAgeMs` (D1). insertion-normalization and deferred-tool-rewrite
+ * rewrite their canonical and append their event log on every request, so a
+ * session's newest file is its last request through this proxy, and that
+ * record survives a restart. A name with no captured session id (a headerless
+ * `c-` key) has nothing to join on and is decided by its own age (D3).
+ *
+ * Errs toward keeping: a sibling that cannot be lstat'ed counts as live, and
+ * a prefix shared by two session ids (`abc` vs `abc-def`) keeps both.
  *
  * @param {string} dir
- * @param {RegExp} nameRe  The caller's own family pattern, key-anchored.
- * @param {object} opts
- * @param {number} opts.maxAgeMs
+ * @param {Array<{ re: RegExp, maxAgeMs: number, liveness?: boolean }>} rules
+ *   The caller's OWN families, key-anchored.
+ * @param {object} [opts]
  * @param {number} [opts.now]  Reference time in epoch ms (test seam).
  * @param {object} [opts.fs]   { readdir, lstat, unlink } (test seam).
- * @returns {Promise<{ matched: number, deleted: number }>}
+ * @returns {Promise<{ matched: number, deleted: number, keptLive: number }>}
  */
-export async function sweepOwnFiles(dir, nameRe, { maxAgeMs, now = Date.now(), fs = DEFAULT_FS }) {
+export async function sweepOwnFiles(dir, rules, { now = Date.now(), fs = DEFAULT_FS } = {}) {
+  const result = { matched: 0, deleted: 0, keptLive: 0 };
   let names;
   try {
     names = await fs.readdir(dir);
   } catch (err) {
     if (err?.code !== "ENOENT") debug(`readdir failed for ${dir}: ${err?.message ?? err}`);
-    return { matched: 0, deleted: 0 };
+    return result;
   }
-  let matched = 0;
-  let deleted = 0;
+
+  // name -> lstat result, or null when it could not be lstat'ed.
+  const stats = new Map();
+  async function statOf(name) {
+    if (!stats.has(name)) {
+      let st = null;
+      try {
+        st = await fs.lstat(join(dir, name));
+      } catch (err) {
+        debug(`lstat failed for ${name}: ${err?.message ?? err}`);
+      }
+      stats.set(name, st);
+    }
+    return stats.get(name);
+  }
+
+  let sorted = null;
+  const liveness = new Map();
+  async function sessionLive(sid, windowMs) {
+    const memo = `${windowMs}\0${sid}`;
+    if (liveness.has(memo)) return liveness.get(memo);
+    sorted ??= [...names].sort();
+    const prefix = `s-${sid}-`;
+    let live = false;
+    for (let i = lowerBound(sorted, prefix); i < sorted.length && sorted[i].startsWith(prefix); i++) {
+      const st = await statOf(sorted[i]);
+      if (st === null || now - st.mtimeMs <= windowMs) {
+        live = true;
+        break;
+      }
+    }
+    liveness.set(memo, live);
+    return live;
+  }
+
   for (const name of names) {
-    if (!nameRe.test(name)) continue;
-    matched++;
+    let rule = null;
+    let m = null;
+    for (const r of rules) {
+      m = r.re.exec(name);
+      if (m) {
+        rule = r;
+        break;
+      }
+    }
+    if (!rule) continue;
+    result.matched++;
+    const st = await statOf(name);
+    if (st === null || !st.isFile() || now - st.mtimeMs <= rule.maxAgeMs) continue;
+    if (rule.liveness && m[1] && (await sessionLive(m[1], rule.maxAgeMs))) {
+      result.keptLive++;
+      continue;
+    }
     const path = join(dir, name);
     try {
-      const st = await fs.lstat(path);
-      if (!st.isFile() || now - st.mtimeMs <= maxAgeMs) continue;
+      const again = await fs.lstat(path);
+      if (!again.isFile() || again.mtimeMs !== st.mtimeMs) continue;
       await fs.unlink(path);
-      deleted++;
+      result.deleted++;
     } catch (err) {
       debug(`skipped ${name}: ${err?.message ?? err}`);
     }
   }
-  return { matched, deleted };
+  return result;
 }
 
 // Once per process per owner, like prefix-diff's ensureBootSweep — but
 // DETACHED: the request that triggers it does not wait. prefix-diff awaits its
 // sweep, which is affordable over its own few hundred files; these families
 // ran to 173k files apiece in the legacy directory. Measured 2026-12-03 on a
-// synthetic 350,000-file directory (175k in scope, half aged; darwin/APFS):
-// the sweep took 5.6-10.3 s, which an awaited sweep would add to the first
-// request, while detached the worst event-loop delay was 89-92 ms (the
-// readdir result landing) with p99 ~10 ms. The promise carries its own catch,
-// so detaching cannot leak an unhandled rejection.
+// synthetic 350,000-file directory (darwin/APFS, all of it in one writer's
+// two families, half aged): the sweep took 37.6-42.6 s — every lstat is
+// sequential, deliberately, so it holds one libuv thread rather than the pool —
+// which an awaited sweep would add to the first request. Detached, the worst
+// event-loop delay was 77-84 ms (the readdir result landing), p99 11 ms. At the
+// 14-day steady state the legacy directory's traffic leaves ~47k files. The
+// promise carries its own catch, so detaching cannot leak an unhandled
+// rejection.
 const started = new Map();
 
 export function startRetentionSweep(owner, run) {
   if (!started.has(owner)) {
-    started.set(owner, run().catch((err) => {
-      debug(`${owner} sweep failed: ${err?.message ?? err}`);
-      return { matched: 0, deleted: 0 };
-    }));
+    started.set(owner, run().then(
+      (res) => {
+        debug(`${owner} sweep: ${res.deleted} removed, ${res.keptLive} stale kept for a live session, ${res.matched} in scope`);
+        return res;
+      },
+      (err) => {
+        debug(`${owner} sweep failed: ${err?.message ?? err}`);
+        return { matched: 0, deleted: 0, keptLive: 0 };
+      },
+    ));
   }
   return started.get(owner);
 }

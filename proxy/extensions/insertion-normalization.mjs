@@ -142,7 +142,7 @@ import { statePath } from "../xdg-dirs.mjs";
 import { resolveSessionId } from "./cache-telemetry.mjs";
 import { hashMessageContent, conversationSubKey, PRE_PIPELINE_CONV, OLD_KEY_HIT } from "./message-hash.mjs";
 import { appendFileOwnerOnly, writeFileOwnerOnly } from "./write-owner-only.mjs";
-import { EVENTS_MAX_AGE_MS, startRetentionSweep, sweepOwnFiles } from "../snapshot-retention.mjs";
+import { EVENTS_MAX_AGE_MS, STATE_MAX_AGE_MS, startRetentionSweep, sweepOwnFiles } from "../snapshot-retention.mjs";
 
 const DEFAULT_FS = { readFile, writeFile, rename, appendFile, mkdir };
 
@@ -268,12 +268,25 @@ function eventsPath(dir, sessionKey) {
   return join(dir, `${sessionKey}-insertion-events.jsonl`);
 }
 
-// Retention scope: this module's own event log, with the key anchored to what
+// Retention scope: this module's own two names, with the key anchored to what
 // resolveInsertionSessionKey produces — `s-<sid>-<sys8|nosys>-<conv16|empty>`
-// or `c-<conv16|empty>` — so the pattern cannot reach a co-tenant's file
-// (snapshot-retention.mjs; BACKLOG-DONE.md, the 2026-08-16 scope defect).
-const EVENTS_FILE_RE =
-  /^(?:s-[A-Za-z0-9_-]+-(?:[0-9a-f]{8}|nosys)|c)-(?:[0-9a-f]{16}|empty)-insertion-events\.jsonl$/;
+// or `c-<conv16|empty>` — so neither pattern can reach a co-tenant's file
+// (snapshot-retention.mjs; BACKLOG-DONE.md, the 2026-08-16 scope defect). The
+// event log ages out alone; the canonical is LIVE STATE — deleting it resets
+// the conversation that reads it — so it also waits for its session to die,
+// and its pattern captures the session id for that check. Exported for the
+// projection over a real directory (BACKLOG entry, verifier step 6).
+export const RETENTION_RULES = [
+  {
+    re: /^(?:s-[A-Za-z0-9_-]+-(?:[0-9a-f]{8}|nosys)|c)-(?:[0-9a-f]{16}|empty)-insertion-events\.jsonl$/,
+    maxAgeMs: EVENTS_MAX_AGE_MS,
+  },
+  {
+    re: /^(?:s-([A-Za-z0-9_-]+)-(?:[0-9a-f]{8}|nosys)|c)-(?:[0-9a-f]{16}|empty)-insertion-canon\.json$/,
+    maxAgeMs: STATE_MAX_AGE_MS,
+    liveness: true,
+  },
+];
 
 // `mode` discriminates phase-2 ("plain") from phase-3 ("pin") canon
 // files: their identity hashes are incompatible ("v:"-prefixed user
@@ -1947,8 +1960,7 @@ export default {
     if (!ctx || !ctx.body) return;
 
     // Once per process and detached — this request does not wait for it.
-    startRetentionSweep("insertion-normalization", () =>
-      sweepOwnFiles(getSnapshotDir(), EVENTS_FILE_RE, { maxAgeMs: EVENTS_MAX_AGE_MS }));
+    startRetentionSweep("insertion-normalization", () => sweepOwnFiles(getSnapshotDir(), RETENTION_RULES));
 
     const body = ctx.body;
     const messages = body.messages;

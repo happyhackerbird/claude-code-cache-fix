@@ -131,8 +131,12 @@ export function findViolation(body, incomingBody) {
 }
 
 // Retention scope: this module's own event log, with the key anchored to what
-// onRequest below builds — `s-<sid>` or `nokey` (snapshot-retention.mjs).
-const GUARD_EVENTS_FILE_RE = /^(?:s-[A-Za-z0-9_-]+|nokey)-guard-events\.jsonl$/;
+// onRequest below builds — `s-<sid>` or `nokey` (snapshot-retention.mjs). It
+// holds no live state, so age alone decides. Exported for the projection over
+// a real directory (BACKLOG entry, verifier step 6).
+export const RETENTION_RULES = [
+  { re: /^(?:s-[A-Za-z0-9_-]+|nokey)-guard-events\.jsonl$/, maxAgeMs: EVENTS_MAX_AGE_MS },
+];
 
 async function appendGuardEvent(dir, key, record) {
   try {
@@ -158,8 +162,7 @@ export default {
     // Once per process and detached — this request does not wait for it. On
     // every enabled request, not only a firing one: the logs this bounds are
     // written by firings, but they age out on the next process that runs.
-    startRetentionSweep("output-guard", () =>
-      sweepOwnFiles(getSnapshotDir(), GUARD_EVENTS_FILE_RE, { maxAgeMs: EVENTS_MAX_AGE_MS }));
+    startRetentionSweep("output-guard", () => sweepOwnFiles(getSnapshotDir(), RETENTION_RULES));
 
     if (!ctx || !ctx.body || !Array.isArray(ctx.body.messages)) return;
 
